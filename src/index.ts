@@ -32,6 +32,7 @@ export {
 } from "./meta.js";
 export { deriveStealthAddress, spendPrivateKeyFrom, type DerivedPayment } from "./derive.js";
 export {
+  MalformedEphemeralKeyError,
   announcementLogFilter,
   parseAnnouncementLog,
   scanAnnouncement,

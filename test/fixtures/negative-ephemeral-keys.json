@@ -1,0 +1,139 @@
+{
+  "description": "Negative vectors for the ephemeral public key of an ERC-5564 scheme 1 Announcement (issue #7). Every 'malformed' case must be a clean miss when scanning and a typed error when a spend key would be derived.",
+  "curve": "secp256k1",
+  "p": "0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f",
+  "note": "This library announces and batch-scans scheme 1 ephemeral keys as compressed SEC 1 points: 33 bytes, prefix 0x02 or 0x03, then x (ERC-5564 itself does not fix the encoding). Decoding follows SEC 1 v2.0 section 2.3.4. Cases are built from the generator G, the field prime p, and the fixed key below.",
+  "valid": {
+    "ephemeralPublicKey": "0x02989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f",
+    "viewTag": "0x0f",
+    "note": "The public key of the test-only scalar 0x07 repeated 32 times. viewTag is what the test's fixed view key (0x11 repeated 32 times, a throwaway test value) computes for it."
+  },
+  "cases": [
+    {
+      "name": "empty, 0x only",
+      "ephemeralPublicKey": "0x",
+      "kind": "malformed"
+    },
+    {
+      "name": "empty string",
+      "ephemeralPublicKey": "",
+      "kind": "malformed"
+    },
+    {
+      "name": "truncated to 10 bytes",
+      "ephemeralPublicKey": "0x02989c0b76cb563971fd",
+      "kind": "malformed"
+    },
+    {
+      "name": "truncated to 32 bytes",
+      "ephemeralPublicKey": "0x02989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f",
+      "kind": "malformed"
+    },
+    {
+      "name": "32 bytes: x coordinate without a prefix",
+      "ephemeralPublicKey": "0x989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f",
+      "kind": "malformed"
+    },
+    {
+      "name": "34 bytes: valid key plus one zero byte",
+      "ephemeralPublicKey": "0x02989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f00",
+      "kind": "malformed"
+    },
+    {
+      "name": "prefix 0x05 on the valid x",
+      "ephemeralPublicKey": "0x05989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f",
+      "kind": "malformed"
+    },
+    {
+      "name": "prefix 0x06 (X9.62 hybrid, not a SEC 1 form) on the valid x",
+      "ephemeralPublicKey": "0x06989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f",
+      "kind": "malformed"
+    },
+    {
+      "name": "prefix 0x00 on the valid x",
+      "ephemeralPublicKey": "0x00989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f",
+      "kind": "malformed"
+    },
+    {
+      "name": "prefix 0x04 (uncompressed) on 33 bytes",
+      "ephemeralPublicKey": "0x04989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f",
+      "kind": "malformed"
+    },
+    {
+      "name": "0x02 + p: x equals the field prime",
+      "ephemeralPublicKey": "0x02fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f",
+      "kind": "malformed"
+    },
+    {
+      "name": "0x03 + (p + 1): x above the field prime, and 1 mod p is on the curve",
+      "ephemeralPublicKey": "0x03fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc30",
+      "kind": "malformed"
+    },
+    {
+      "name": "0x02 + all 0xff: x far above the field prime",
+      "ephemeralPublicKey": "0x02ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "kind": "malformed"
+    },
+    {
+      "name": "0x02 + x = 5: x^3 + 7 is not a square mod p, so no point has this x",
+      "ephemeralPublicKey": "0x020000000000000000000000000000000000000000000000000000000000000005",
+      "kind": "malformed"
+    },
+    {
+      "name": "33 zero bytes",
+      "ephemeralPublicKey": "0x000000000000000000000000000000000000000000000000000000000000000000",
+      "kind": "malformed"
+    },
+    {
+      "name": "single zero byte (SEC 1 decodes it to the point at infinity, which is not a public key)",
+      "ephemeralPublicKey": "0x00",
+      "kind": "malformed"
+    },
+    {
+      "name": "odd-length hex: valid key minus its last digit",
+      "ephemeralPublicKey": "0x02989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6",
+      "kind": "malformed"
+    },
+    {
+      "name": "non-hex characters in the last byte",
+      "ephemeralPublicKey": "0x02989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05fzz",
+      "kind": "malformed"
+    },
+    {
+      "name": "not hex at all",
+      "ephemeralPublicKey": "0xnot-a-public-key",
+      "kind": "malformed"
+    },
+    {
+      "name": "valid key, view tag with its lowest bit flipped",
+      "ephemeralPublicKey": "0x02989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f",
+      "kind": "view-tag-mismatch",
+      "expectedTag": "0x0e"
+    },
+    {
+      "name": "valid control: the fixed key",
+      "ephemeralPublicKey": "0x02989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f",
+      "kind": "valid"
+    },
+    {
+      "name": "valid control: the fixed key negated (other prefix, same x)",
+      "ephemeralPublicKey": "0x03989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f",
+      "kind": "valid"
+    },
+    {
+      "name": "valid control: the generator G",
+      "ephemeralPublicKey": "0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+      "kind": "valid"
+    },
+    {
+      "name": "valid control: the fixed key without 0x",
+      "ephemeralPublicKey": "02989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f",
+      "kind": "valid"
+    },
+    {
+      "name": "valid control: the fixed key, uncompressed 65 bytes (scanAnnouncement accepts it; scheme 1 logs never carry it)",
+      "ephemeralPublicKey": "0x04989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f631f4d05b3ae518776ee08755a7703e64b2ebc32547504de0b55a142d4ecdf80",
+      "kind": "valid-uncompressed"
+    }
+  ]
+}
