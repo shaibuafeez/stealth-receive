@@ -105,6 +105,21 @@
       "kind": "malformed"
     },
     {
+      "name": "uncompressed 65 bytes: valid x, y equals the field prime",
+      "ephemeralPublicKey": "0x04989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6ffffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f",
+      "kind": "malformed"
+    },
+    {
+      "name": "uncompressed 65 bytes: x equals the field prime, valid y",
+      "ephemeralPublicKey": "0x04fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f631f4d05b3ae518776ee08755a7703e64b2ebc32547504de0b55a142d4ecdf80",
+      "kind": "malformed"
+    },
+    {
+      "name": "uncompressed 65 bytes: valid x, y + 1 (not on the curve)",
+      "ephemeralPublicKey": "0x04989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f631f4d05b3ae518776ee08755a7703e64b2ebc32547504de0b55a142d4ecdf81",
+      "kind": "malformed"
+    },
+    {
       "name": "valid key, view tag with its lowest bit flipped",
       "ephemeralPublicKey": "0x02989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f",
       "kind": "view-tag-mismatch",
