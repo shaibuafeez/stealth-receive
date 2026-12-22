@@ -4,6 +4,7 @@ import { secp256k1 } from "@noble/curves/secp256k1";
 import {
   ANNOUNCEMENT_TOPIC,
   ANNOUNCER,
+  MAX_GETLOGS_BLOCKS,
   PAY_LINK_SCAN,
   PayLinkScanError,
   isRangeTooLargeError,
@@ -91,12 +92,12 @@ test("scanPayLink reads the /r-scan pages of the link's chain and finds both pay
   const f = baseFixture();
   const m = mockRpc(f.head, f.logs);
   const progress: number[] = [];
-  const r = await scanPayLink(f.link, f.keys, m.rpc, { sleep: noSleep, onProgress: (x) => progress.push(x.to) });
+  const r = await scanPayLink(f.link, f.keys, m.rpc, { maxPages: 100, sleep: noSleep, onProgress: (x) => progress.push(x.to) });
   assert.equal(r.chain.key, "base");
   assert.equal(r.done, true);
   assert.equal(r.stoppedBy, "done");
   // Same eth_getLogs objects as payLinkScanPages (= /r-scan), Base span 50,000, 14 days = 13 pages.
-  const want = payLinkScanPages("base", { fromBlock: f.start, toBlock: f.head });
+  const want = payLinkScanPages("base", { fromBlock: f.start, toBlock: f.head, maxPages: 100 });
   assert.deepEqual(m.getLogsCalls(), want);
   assert.equal(r.pages, want.length);
   assert.equal(progress.length, want.length);
@@ -128,10 +129,10 @@ test("resume: maxPages stops early, the JSON cursor continues at lastBlock + 1 w
   const saved = JSON.parse(JSON.stringify(r1.state));
 
   const m2 = mockRpc(f.head, f.logs);
-  const r2 = await scanPayLink(f.p, f.keys, m2.rpc, { cursor: saved, sleep: noSleep });
+  const r2 = await scanPayLink(f.p, f.keys, m2.rpc, { cursor: saved, maxPages: 100, sleep: noSleep });
   assert.equal(r2.done, true);
   assert.equal(Number(BigInt(m2.getLogsCalls()[0]!.fromBlock)), r1.state.lastBlock! + 1);
-  assert.deepEqual([...m1.getLogsCalls(), ...m2.getLogsCalls()], payLinkScanPages("base", { fromBlock: f.start, toBlock: f.head }));
+  assert.deepEqual([...m1.getLogsCalls(), ...m2.getLogsCalls()], payLinkScanPages("base", { fromBlock: f.start, toBlock: f.head, maxPages: 100 }));
   assert.equal(r2.payments.length, 2); // pay1 kept from the cursor, pay2 new
   assert.equal(r2.state.found.length, 2);
   assert.equal(saved.lastBlock, r1.state.lastBlock); // input cursor not mutated
@@ -147,7 +148,7 @@ test("resume: maxPages stops early, the JSON cursor continues at lastBlock + 1 w
   const m4 = mockRpc(f.head + 120_000, f.logs);
   const r4 = await scanPayLink(f.p, f.keys, m4.rpc, { cursor: r2.state, sleep: noSleep });
   assert.equal(Number(BigInt(m4.getLogsCalls()[0]!.fromBlock)), f.head + 1);
-  assert.equal(m4.getLogsCalls().length, 3);
+  assert.equal(m4.getLogsCalls().length, Math.ceil(120_000 / MAX_GETLOGS_BLOCKS));
   assert.equal(r4.payments.length, 2);
 });
 
@@ -160,12 +161,12 @@ test("rate limit: HTTP 429 is retried with exponential backoff, then the scan ca
     if (getLogs === 3 || getLogs === 4 || getLogs === 5) throw new Error("RPC eth_getLogs: HTTP 429");
   });
   const waits: number[] = [];
-  const r = await scanPayLink(f.link, f.keys, m.rpc, { sleep: async (ms) => void waits.push(ms), backoffMs: 500 });
+  const r = await scanPayLink(f.link, f.keys, m.rpc, { maxPages: 100, sleep: async (ms) => void waits.push(ms), backoffMs: 500 });
   assert.deepEqual(waits, [500, 1000, 2000]);
   assert.equal(r.retried, 3);
   assert.equal(r.done, true);
   assert.equal(r.payments.length, 2);
-  assert.deepEqual(m.getLogsCalls(), payLinkScanPages("base", { fromBlock: f.start, toBlock: f.head }));
+  assert.deepEqual(m.getLogsCalls(), payLinkScanPages("base", { fromBlock: f.start, toBlock: f.head, maxPages: 100 }));
 });
 
 test("rate limit that outlasts the retries returns the progress (stoppedBy rateLimit), resume finishes it", async () => {
@@ -183,12 +184,12 @@ test("rate limit that outlasts the retries returns the progress (stoppedBy rateL
   assert.match(r1.error!, /Too Many Requests/);
   assert.deepEqual(waits, [1000, 2000, 2500]); // capped at maxBackoffMs
   assert.equal(r1.pages, 2);
-  const pages = payLinkScanPages("base", { fromBlock: f.start, toBlock: f.head });
+  const pages = payLinkScanPages("base", { fromBlock: f.start, toBlock: f.head, maxPages: 100 });
   assert.equal(r1.state.lastBlock, Number(BigInt(pages[1]!.toBlock)));
   assert.equal(r1.payments.length, 1);
 
   const ok = mockRpc(f.head, f.logs);
-  const r2 = await scanPayLink(f.link, f.keys, ok.rpc, { cursor: r1.state, sleep: noSleep });
+  const r2 = await scanPayLink(f.link, f.keys, ok.rpc, { cursor: r1.state, maxPages: 100, sleep: noSleep });
   assert.equal(r2.done, true);
   assert.deepEqual(ok.getLogsCalls(), pages.slice(2));
   assert.equal(r2.payments.length, 2);
@@ -202,13 +203,14 @@ test("scan status for a wallet UI: onProgress says 'checked up to block n of hea
   });
   const events: Array<["progress", ScanPayLinkProgress] | ["limit", ScanPayLinkRateLimit]> = [];
   const r = await scanPayLink(f.link, f.keys, m.rpc, {
+    maxPages: 100,
     backoffMs: 500,
     sleep: noSleep,
     onProgress: (p) => events.push(["progress", p]),
     onRateLimit: (x) => events.push(["limit", x]),
   });
   assert.equal(r.done, true);
-  const pages = payLinkScanPages("base", { fromBlock: f.start, toBlock: f.head });
+  const pages = payLinkScanPages("base", { fromBlock: f.start, toBlock: f.head, maxPages: 100 });
   // The rate limit comes after 2 finished pages and before the third, with the last block read so far.
   assert.deepEqual(events.map((e) => e[0]), ["progress", "progress", "limit", ...pages.slice(2).map(() => "progress")]);
   const lim = events[2]![1] as ScanPayLinkRateLimit;
@@ -240,7 +242,7 @@ test("onRateLimit: willRetry false on the last try, then stoppedBy rateLimit; a 
     if (method === "eth_blockNumber" && first) { first = false; throw new Error("HTTP 429"); }
   });
   const lims2: ScanPayLinkRateLimit[] = [];
-  const r2 = await scanPayLink(f.link, f.keys, m2.rpc, { sleep: noSleep, backoffMs: 10, onRateLimit: (x) => lims2.push(x) });
+  const r2 = await scanPayLink(f.link, f.keys, m2.rpc, { maxPages: 100, sleep: noSleep, backoffMs: 10, onRateLimit: (x) => lims2.push(x) });
   assert.equal(r2.done, true);
   assert.deepEqual(lims2, [{ method: "eth_blockNumber", attempt: 1, waitMs: 10, willRetry: true, message: "HTTP 429", lastBlock: null, head: null }]);
 });
@@ -260,7 +262,7 @@ test("default RPC is the chain's public RPC through httpRpc; HTTP 429 from fetch
   }) as typeof fetch;
   try {
     const waits: number[] = [];
-    const r = await scanPayLink(f.link, f.keys, undefined, { sleep: async (ms) => void waits.push(ms) });
+    const r = await scanPayLink(f.link, f.keys, undefined, { maxPages: 100, sleep: async (ms) => void waits.push(ms) });
     assert.ok(urls.every((u) => u === PAY_LINK_SCAN.base.rpc));
     assert.deepEqual(waits, [1000]);
     assert.equal(r.done, true);
@@ -432,4 +434,33 @@ test("isRangeTooLargeError matches the common public RPC messages and is checked
   for (const msg of ["429 Too Many Requests", "execution reverted", "header not found"]) {
     assert.equal(isRangeTooLargeError(new Error(msg)), false, msg);
   }
+});
+
+test("eth_getLogs chunks stay <= 9,999 blocks inclusive over >20,000 blocks with zero gaps/overlaps and clamp oversized cursor.pageSize", async () => {
+  const f = baseFixture();
+  const fromBlock = 100_000;
+  const toBlock = 125_000; // 25,001 blocks inclusive -> 3 pages: [100000..109998], [109999..119997], [119998..125000]
+  const m = mockRpc(toBlock, []);
+  const oversizedCursor = {
+    v: 1 as const,
+    chain: "base" as const,
+    recipient: payLinkScanRecipient(f.keys),
+    from: fromBlock,
+    lastBlock: null,
+    pageSize: 50_000,
+    found: [],
+  };
+  const r = await scanPayLink("base", f.keys, m.rpc, { cursor: oversizedCursor, fromBlock, toBlock, sleep: noSleep });
+  assert.equal(r.done, true);
+  const calls = m.getLogsCalls();
+  assert.equal(calls.length, 3);
+  let expectedFrom = fromBlock;
+  for (const c of calls) {
+    const lo = Number(BigInt(c.fromBlock));
+    const hi = Number(BigInt(c.toBlock));
+    assert.equal(lo, expectedFrom, "no gap or overlap");
+    assert.ok(hi - lo + 1 <= 9_999, `inclusive span ${hi - lo + 1} exceeds 9999`);
+    expectedFrom = hi + 1;
+  }
+  assert.equal(expectedFrom - 1, toBlock, "exact final toBlock");
 });

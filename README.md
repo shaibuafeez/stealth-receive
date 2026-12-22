@@ -71,6 +71,7 @@ No ephemeral server is required. Any public RPC that serves `eth_getLogs` is eno
 | `generateStealthKeys`, `parseMetaAddress`, `metaUri` | Recipient, to create or parse an ERC-6538 scheme-1 meta-address |
 | `deriveStealthAddress`, `preparePayment` | Sender, to derive the one-time address and build announce + send txs |
 | `scanAnnouncement`, `scanAnnouncements`, `parseAnnouncementLog` | Recipient, to find and open payments from Announcer logs |
+| `prepareTokenPayment`, `buildErc20Metadata`, `parseAnnouncedAsset` | ERC-20 stealth payments: sender builds the token transfer and announcement; recipient reads `asset` (ETH or ERC-20 token and amount) from a scan result |
 | `ANNOUNCER`, `REGISTRY`, `ANNOUNCEMENT_TOPIC` | Both, talking to the canonical contracts |
 | `buildPayLink`, `parsePayLink`, `payLinkChain` | Recipient makes an eph.money pay link; a wallet or agent reads one and pays it |
 
@@ -145,6 +146,10 @@ if (!r.done) { /* r.stoppedBy is "maxPages", "rateLimit" or "aborted": call agai
 - Options: `cursor`, `fromBlock`, `toBlock`, `days`, `maxPages`, `pauseMs`, `retries`, `backoffMs`, `maxBackoffMs`, `onProgress`, `onRateLimit`, `signal` (stops cleanly between pages), `sleep`.
 - Scan status, so a slow scan is never silent: `onProgress({ from, to, head, checked, found })` after every page ("checked up to block `to` of `head`"), and `onRateLimit({ method, attempt, waitMs, willRetry, message, lastBlock, head })` before every backoff pause ("RPC is rate limiting, retrying in 4 s"). `willRetry: false` means the call is about to return `stoppedBy: "rateLimit"`; store `result.state` and resume later. Show an empty balance as "not checked yet" until `done` is true.
 - `link` may be the pay link string, a `parsePayLink` result, or a chain (`"base"`, `8453`). If `keys.metaAddress` is set and the link names another meta-address, the call throws. `isRateLimitError` is exported too.
+
+### Pay links: scan on more than one RPC provider
+
+One public RPC is the first thing to throttle a scan. `examples/multi-rpc.ts` shows a `multiRpc([urlA, urlB, ...])` that fails over on rate limits, 5xx and network errors, takes the lowest head so no payment is skipped when providers lag, and leaves range refusals to `scanPayLink`. Walkthrough and the reasons in [INTEGRATION.md](INTEGRATION.md#scan-on-more-than-one-rpc-provider).
 
 ## EIP-7702 address poisoning check (new in 0.3.0)
 
@@ -350,10 +355,41 @@ Notes:
 ## Develop locally
 
 ```bash
-cd /workspace/ephemeral-stealth-sdk
-npm install
+git clone https://github.com/siriusthemaster/stealth-receive
+cd stealth-receive
+npm ci
 npm run typecheck
 npm test            # includes a read-only roundtrip against Sepolia, SKIP_LIVE=1 to skip
 npm run build
 ```
 
+
+## Try to break it
+
+Try to find a way to break this package: make a scanner accept or miss a payment it should not, derive a stealth address or key that the other side does not agree on, accept a malformed or off-curve key, leak a link between a stealth address and its owner, or make a pay link or poisoning check give a wrong answer.
+
+- Report: send what you find privately to devs@ephemeral.money as a security report. Do not open a public issue for it. Include the package version or commit, steps to reproduce (a failing test is ideal), and what an attacker gains. See [SECURITY.md](SECURITY.md).
+- Credit: a valid security report gets public credit in this repository, unless the reporter prefers to stay anonymous. Security reports are handled for credit only. There is no reward or payment for them.
+
+Scope:
+
+- The published package code in src/, including the ERC-5564 scheme 1 helpers, the ERC-8441 scheme 3 code under src/pq/, pay links, scanning and the EIP-7702 address poisoning check.
+- The test vectors and conformance fixtures, where a wrong vector could hide a real mismatch.
+
+Out of scope:
+
+- Attacks on Ethereum mainnet or any other live network, or on any real user or third party.
+- Third-party code this repository does not control: RPC providers, wallets, dependencies, and the ERC-5564 and ERC-6538 contracts.
+- Limits already written down in [SOUNDNESS.md](SOUNDNESS.md) or [docs/PQ-STATUS.md](docs/PQ-STATUS.md), unless you show a larger impact than the text admits.
+- The fact that the sender, the amount and the time of a stealth payment stay visible on chain. That is how stealth addresses work.
+- Reports from automated scanners with no working proof, and style issues.
+- Social engineering, phishing, or attacks on the accounts or infrastructure of maintainers.
+
+Rules (safe harbor style):
+
+- Test locally, on Sepolia, or on a local fork. Never send attack transactions to mainnet, and never move, freeze or put at risk funds that are not yours.
+- Do not degrade public RPC endpoints or other shared infrastructure.
+- Give us reasonable time to fix a valid report before you publish it.
+- Act in good faith and only as far as you need to show the problem.
+
+Published versions and the sha256 of each npm tarball: [RELEASES.md](RELEASES.md).

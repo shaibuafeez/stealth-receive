@@ -6,6 +6,7 @@ import {
   ANNOUNCEMENT_TOPIC,
   ANNOUNCER,
   PAY_LINK_CHAINS,
+  MAX_GETLOGS_BLOCKS,
   PAY_LINK_SCAN,
   PAY_LINK_SCAN_MAX_PAGES,
   SCHEME_TOPIC,
@@ -33,9 +34,10 @@ test("PAY_LINK_SCAN matches the per-chain table of the live /r-scan bundle", () 
   for (const k of KEYS) {
     const c = PAY_LINK_SCAN[k];
     const l = LIVE.chains[k];
-    for (const f of ["key", "id", "hex", "name", "explorer", "rpc", "logRange", "blocksPerDay", "defaultDays"]) {
+    for (const f of ["key", "id", "hex", "name", "explorer", "rpc", "blocksPerDay", "defaultDays"]) {
       assert.equal((c as Record<string, unknown>)[f], l[f], `${k}.${f}`);
     }
+    assert.equal(c.logRange, Math.min(l.logRange, MAX_GETLOGS_BLOCKS), `${k}.logRange`);
     assert.equal(c.scanFromBlock, l.fromBlock, `${k}.fromBlock`);
     assert.equal(c.announcer, LIVE.announcer);
     assert.deepEqual([...c.topics], [LIVE.announcementTopic, LIVE.schemeTopic]);
@@ -114,30 +116,33 @@ test("payLinkScanConfig accepts keys, aliases, ids and parsed pay links", () => 
   const keys = generateStealthKeys();
   const p = parsePayLink(buildPayLink(keys.metaAddress, { chain: "rh" }));
   assert.equal(payLinkScanConfig(p).key, "rh");
-  assert.equal(payLinkScanConfig(p.chain).logRange, 10_000_000);
+  assert.equal(payLinkScanConfig(p.chain).logRange, MAX_GETLOGS_BLOCKS);
 });
 
 test("payLinkScanPages splits a range into /r-scan sized eth_getLogs pages", () => {
   const head = 23_950_000;
   const from = payLinkScanStart("eth", head);
   const pages = payLinkScanPages("eth", { fromBlock: from, toBlock: head });
-  assert.equal(pages.length, Math.ceil((head - from + 1) / 10_000));
+  assert.equal(pages.length, Math.ceil((head - from + 1) / MAX_GETLOGS_BLOCKS));
   assert.equal(pages.length, 6);
   let next = from;
   for (const p of pages) {
     const a = Number(BigInt(p.fromBlock)), b = Number(BigInt(p.toBlock));
     assert.equal(a, next);
-    assert.ok(b - a + 1 <= 10_000);
+    assert.ok(b - a + 1 <= MAX_GETLOGS_BLOCKS);
     next = b + 1;
   }
   assert.equal(next, head + 1);
-  // Robinhood: the whole history since its fixed start fits in 12 pages of 10M blocks.
+  // Robinhood: capped at PAY_LINK_SCAN_MAX_PAGES (40) pages of <= 9,999 blocks each.
   const rh = payLinkScanPages("rh", { fromBlock: payLinkScanStart("rh", 131_352_723), toBlock: 131_352_723 });
-  assert.equal(rh.length, 12);
+  assert.equal(rh.length, PAY_LINK_SCAN_MAX_PAGES);
+  for (const p of rh) {
+    assert.ok(Number(BigInt(p.toBlock)) - Number(BigInt(p.fromBlock)) + 1 <= MAX_GETLOGS_BLOCKS);
+  }
   // Cap at maxPages, resume from the last toBlock + 1.
   const capped = payLinkScanPages("base", { fromBlock: 0, toBlock: 10_000_000, maxPages: 3 });
   assert.equal(capped.length, 3);
-  assert.equal(capped[2]!.toBlock, "0x" + (149_999).toString(16));
+  assert.equal(capped[2]!.toBlock, "0x" + (3 * MAX_GETLOGS_BLOCKS - 1).toString(16));
   assert.equal(payLinkScanPages("base", { fromBlock: 10, toBlock: 9 }).length, 0);
 });
 
@@ -180,7 +185,7 @@ test("end to end offline: pay link on Base, pay, scan the right chain window, fi
   const tooOld = { ...paid, blockNumber: "0x" + (payLinkScanStart(p, head) - 1).toString(16) };
   const chainLogs = [paid, noise, scheme3, tooOld];
 
-  const pages = payLinkScanPages(p, { fromBlock: payLinkScanStart(p, head), toBlock: head });
+  const pages = payLinkScanPages(p, { fromBlock: payLinkScanStart(p, head), toBlock: head, maxPages: 100 });
   const got = pages.flatMap((f) => getLogs(chainLogs, f));
   assert.equal(got.length, 2); // scheme 3 filtered by topic, old one outside the window
   const found = scanAnnouncements(got, keys);

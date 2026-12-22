@@ -36,6 +36,9 @@ export type PayLinkScanConfig = PayLinkChain & {
 
 const TOPICS = Object.freeze([ANNOUNCEMENT_TOPIC, SCHEME_TOPIC] as const);
 
+/** Inclusive eth_getLogs block-range ceiling (safely under Alchemy PAYG's 10,000-block cap). */
+export const MAX_GETLOGS_BLOCKS = 9_999;
+
 /**
  * Values from https://eph.money/r-scan.js (fetched 2026-12-06, sha256 084f5420...62af).
  * announcerDeployBlock, checked 2026-12-06:
@@ -50,28 +53,28 @@ export const PAY_LINK_SCAN: Readonly<Record<PayLinkChain["key"], Readonly<PayLin
     key: "eth", id: 1, hex: "0x1", name: "Ethereum",
     announcer: ANNOUNCER, schemeId: SCHEME_ID, topics: TOPICS,
     rpc: "https://ethereum-rpc.publicnode.com", explorer: "https://etherscan.io",
-    logRange: 10_000, blocksPerDay: 7_200, scanFromBlock: null, defaultDays: 7,
+    logRange: MAX_GETLOGS_BLOCKS, blocksPerDay: 7_200, scanFromBlock: null, defaultDays: 7,
     announcerDeployBlock: 20_042_207,
   }),
   base: Object.freeze({
     key: "base", id: 8453, hex: "0x2105", name: "Base",
     announcer: ANNOUNCER, schemeId: SCHEME_ID, topics: TOPICS,
     rpc: "https://base-rpc.publicnode.com", explorer: "https://basescan.org",
-    logRange: 50_000, blocksPerDay: 43_200, scanFromBlock: null, defaultDays: 14,
+    logRange: MAX_GETLOGS_BLOCKS, blocksPerDay: 43_200, scanFromBlock: null, defaultDays: 14,
     announcerDeployBlock: 15_502_414,
   }),
   arb: Object.freeze({
     key: "arb", id: 42161, hex: "0xa4b1", name: "Arbitrum One",
     announcer: ANNOUNCER, schemeId: SCHEME_ID, topics: TOPICS,
     rpc: "https://arb1.arbitrum.io/rpc", explorer: "https://arbiscan.io",
-    logRange: 1_000_000, blocksPerDay: 345_600, scanFromBlock: null, defaultDays: 14,
+    logRange: MAX_GETLOGS_BLOCKS, blocksPerDay: 345_600, scanFromBlock: null, defaultDays: 14,
     announcerDeployBlock: 219_468_264,
   }),
   rh: Object.freeze({
     key: "rh", id: 4663, hex: "0x1237", name: "Robinhood Chain",
     announcer: ANNOUNCER, schemeId: SCHEME_ID, topics: TOPICS,
     rpc: "https://rpc.mainnet.chain.robinhood.com", explorer: "https://robinhoodchain.blockscout.com",
-    logRange: 10_000_000, blocksPerDay: 345_600, scanFromBlock: 16_159_000, defaultDays: 0,
+    logRange: MAX_GETLOGS_BLOCKS, blocksPerDay: 345_600, scanFromBlock: 16_159_000, defaultDays: 0,
     announcerDeployBlock: null,
   }),
 });
@@ -150,7 +153,8 @@ export function payLinkScanPages(
   const max = opts.maxPages ?? PAY_LINK_SCAN_MAX_PAGES;
   const out: PayLinkLogFilter[] = [];
   for (let a = toInt(opts.fromBlock, "fromBlock"); a <= to && out.length < max; ) {
-    const g = Math.min(to, a + c.logRange - 1);
+    const span = Math.max(1, Math.min(c.logRange, MAX_GETLOGS_BLOCKS));
+    const g = Math.min(to, a + span - 1);
     out.push(payLinkScanFilter(c, { fromBlock: a, toBlock: g }));
     a = g + 1;
   }

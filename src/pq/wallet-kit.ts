@@ -15,6 +15,7 @@
  */
 import { buildCommitKeysTx } from '../commitments.js';
 import { checkRecipientPoisoning, getCodeFromProvider, type Eip1193Like, type PoisoningCheck } from '../poisoning.js';
+import { MAX_GETLOGS_BLOCKS } from '../paylinkscan.js';
 import { isRangeTooLargeError } from '../scanpaylink.js';
 import type { Rpc } from '../commitments.js';
 import { REGISTRY, SCHEME_ID } from './constants.js';
@@ -64,8 +65,10 @@ export function memoryStorage(): KitStorage & { dump(): Record<string, string> }
 export type StealthWalletKitOptions = {
   provider: Eip1193Like;
   storage: KitStorage;
-  /** The wallet account the stealth keys belong to. Namespaces storage and is the default sweep destination. */
+  /** The wallet account (registrant) the stealth keys belong to. Namespaces storage; never used as an implicit sweep destination (H1/H3). */
   account: string;
+  /** Optional explicit chain id when the provider does not expose eth_chainId. Otherwise read via eth_chainId on each sync. */
+  chainId?: number | bigint | string;
   /** First block to scan, for example the block of the user's registerKeys. */
   startBlock: number;
   /** Blocks per eth_getLogs page, halved when the node refuses a range. Default 5000. */
@@ -105,6 +108,8 @@ export type PreparedSweep = {
   tx: { from: Hex; to: string; value: Hex; gas: Hex; maxFeePerGas: Hex; maxPriorityFeePerGas: Hex; type: '0x2' };
   /** The destination's EIP-7702 poisoning check. A non-null `warning` means: show it and ask again. */
   destination: PoisoningCheck;
+  /** Privacy warnings (H1/H3 registrant reuse, H2 payer round-trip). Show every warning before signing. */
+  privacyWarnings: string[];
   label: PqReceiveLabel;
   /** The scheme the payment arrived under. */
   schemeId: 1 | 3;
@@ -152,8 +157,11 @@ export type StealthWalletKit = {
    * the registration to send (nothing when the same key is already registered). Needs `unlock` first.
    */
   migrate(): Promise<HybridMigration>;
-  /** Move a received payment to `to` (default: the wallet account). Reads balance, fee and gas; returns an unsigned tx and its key. */
-  prepareSweep(payment: { stealthAddress: string; blockNumber?: number | null }, opts?: { to?: string; maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint }): Promise<PreparedSweep>;
+  /** Move a received payment to an explicit `to` address. Refuses omitting `to` or sweeping to the registrant unless `allowRegistrant: true`. */
+  prepareSweep(
+    payment: { stealthAddress: string; blockNumber?: number | null },
+    opts: { to: string; allowRegistrant?: boolean; payer?: string; maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint },
+  ): Promise<PreparedSweep>;
   /** Zero-fill the keys. sync and prepareSweep throw until unlock is called again. */
   lock(): void;
 };
@@ -168,9 +176,27 @@ export function createStealthWalletKit(opts: StealthWalletKitOptions): StealthWa
   const withClassic = schemes.includes(1);
   const withPq = schemes.includes(3);
   const prefix = `${opts.storagePrefix ?? 'eph-stealth-kit:v1'}:${account}`;
-  const keyCursor = `${prefix}:cursor`;
-  const keyPayments = `${prefix}:payments`;
-  const keyPage = `${prefix}:page`;
+  const schemesKey = [...schemes].sort((a, b) => a - b).join(',');
+  const announcerKey = (opts.announcer ?? 'default').toLowerCase();
+  const resolveChainId = async (): Promise<string> => {
+    if (opts.chainId !== undefined) return String(BigInt(opts.chainId));
+    try {
+      const raw = await rpc('eth_chainId');
+      if (raw !== null && raw !== undefined && raw !== '') return String(BigInt(String(raw)));
+    } catch {
+      // Fallback only if provider does not implement eth_chainId (e.g. minimal single-chain mocks).
+    }
+    return 'unknown';
+  };
+  const keysForScope = async () => {
+    const cid = await resolveChainId();
+    const scope = `${prefix}:c${cid}:s${schemesKey}:a${announcerKey}`;
+    return {
+      keyCursor: `${scope}:cursor`,
+      keyPayments: `${scope}:payments`,
+      keyPage: `${scope}:page`,
+    };
+  };
   let receiver: Receiver | null = null;
   let classic: ClassicKeys | null = null;
   let master: Uint8Array | null = null;
@@ -189,8 +215,14 @@ export function createStealthWalletKit(opts: StealthWalletKitOptions): StealthWa
   });
   const pk = (p: { schemeId?: 1 | 3; stealthAddress: string }): string => `${p.schemeId ?? 3}:${p.stealthAddress.toLowerCase()}`;
   // Payments stored before scheme 1 was scanned have no schemeId: they are scheme 3.
-  const readPayments = async (): Promise<KitPayment[]> =>
-    (JSON.parse((await storage.get(keyPayments)) ?? '[]') as KitPayment[]).map((p) => ({ ...p, schemeId: p.schemeId ?? 3, discovery: p.discovery ?? 'post-quantum-hybrid' }));
+  const readPayments = async (explicitKey?: string): Promise<KitPayment[]> => {
+    const k = explicitKey ?? (await keysForScope()).keyPayments;
+    return (JSON.parse((await storage.get(k)) ?? '[]') as KitPayment[]).map((p) => ({
+      ...p,
+      schemeId: p.schemeId ?? 3,
+      discovery: p.discovery ?? 'post-quantum-hybrid',
+    }));
+  };
   const labels = (): Record<1 | 3, PqReceiveLabel> => ({ 1: honestPqLabel(1), 3: honestPqLabel(SCHEME_ID) });
 
   return {
@@ -235,10 +267,12 @@ export function createStealthWalletKit(opts: StealthWalletKitOptions): StealthWa
       live();
       const keys = scanKeys();
       const head = o.toBlock ?? num(await rpc('eth_blockNumber'));
+      const { keyCursor, keyPayments, keyPage } = await keysForScope();
       const stored = await storage.get(keyCursor);
       const from = stored != null ? Number(stored) : opts.startBlock;
-      let page = Number((await storage.get(keyPage)) ?? opts.pageSize ?? 5000);
-      const known = await readPayments();
+      const rawPage = Number((await storage.get(keyPage)) ?? opts.pageSize ?? 5000);
+      let page = Math.max(1, Math.min(MAX_GETLOGS_BLOCKS, Number.isFinite(rawPage) ? Math.floor(rawPage) : 5000));
+      const known = await readPayments(keyPayments);
       const seen = new Set(known.map(pk));
       const fresh: KitPayment[] = [];
       let at = from;
@@ -249,7 +283,9 @@ export function createStealthWalletKit(opts: StealthWalletKitOptions): StealthWa
         let logs: PqLog[];
 
         try {
-          logs = (await rpc('eth_getLogs', [hybridAnnouncementLogFilter({ fromBlock: at, toBlock: to, announcer: opts.announcer, schemes })])) as PqLog[];
+          const rawLogs = await rpc('eth_getLogs', [hybridAnnouncementLogFilter({ fromBlock: at, toBlock: to, announcer: opts.announcer, schemes })]);
+          if (!Array.isArray(rawLogs)) throw new StealthError('invalid-abi', 'eth_getLogs returned no list');
+          logs = rawLogs as PqLog[];
         } catch (e) {
           if (isRangeTooLargeError(e) && page > 1) {
             page = Math.max(1, Math.floor(page / 2));
@@ -273,7 +309,7 @@ export function createStealthWalletKit(opts: StealthWalletKitOptions): StealthWa
 
       return { newPayments: fresh, scannedFrom: from, scannedTo: head, pages, label: honestPqLabel(SCHEME_ID), labels: labels() };
     },
-    payments: readPayments,
+    payments: () => readPayments(),
     prepareSend: ({ metaAddress, amountWei }) => prepareHybridPayment({ recipient: recipientFromMetaAddress(metaAddress), amountWei }),
     prepareSendTo: ({ registrant, amountWei }) => prepareHybridPaymentTo(provider, { registrant, amountWei, commitmentsRegistry: opts.commitmentsRegistry }),
     async migrate() {
@@ -283,10 +319,23 @@ export function createStealthWalletKit(opts: StealthWalletKitOptions): StealthWa
 
       return migrateToHybrid(provider as Rpc, { registrant: account, master, commitmentsRegistry: opts.commitmentsRegistry });
     },
-    async prepareSweep(payment, o = {}) {
+    async prepareSweep(payment, o) {
       live();
       const keys = scanKeys();
-      const to = (o.to ?? account).toLowerCase();
+      if (!o?.to) {
+        throw new StealthError('invalid-hex', 'prepareSweep requires an explicit destination address (opts.to); sweeping to the registrant account breaks H1/H3 privacy');
+      }
+      const to = o.to.toLowerCase();
+      const privacyWarnings: string[] = [];
+      if (to === account) {
+        if (!o.allowRegistrant) {
+          throw new StealthError('invalid-hex', 'sweeping to the registrant account links this payment to your public identity (H1/H3); use a fresh address or pass allowRegistrant: true');
+        }
+        privacyWarnings.push('H1/H3: destination is the registrant account, which links this stealth payment to your public identity and collects sweeps in one wallet.');
+      }
+      if (o.payer && to === o.payer.toLowerCase()) {
+        privacyWarnings.push('H2: destination matches the payer address, which links the withdrawal back to the sender.');
+      }
       const destination = await checkRecipientPoisoning(to, getCodeFromProvider(provider));
       // Re-derive the key from the announcement on chain: storage is not trusted with key material.
       // One block only: wide ranges are refused by most public nodes.
@@ -296,7 +345,9 @@ export function createStealthWalletKit(opts: StealthWalletKitOptions): StealthWa
 
       if (block === null || block === undefined) throw new StealthError('key-mismatch', 'unknown payment: sync first, or pass its blockNumber');
       const filter = hybridAnnouncementLogFilter({ fromBlock: block, toBlock: block, announcer: opts.announcer, schemes });
-      const logs = (await rpc('eth_getLogs', [{ ...filter, topics: [...filter.topics, `0x${address.slice(2).padStart(64, '0')}`] }])) as PqLog[];
+      const rawLogs = await rpc('eth_getLogs', [{ ...filter, topics: [...filter.topics, `0x${address.slice(2).padStart(64, '0')}`] }]);
+      if (!Array.isArray(rawLogs)) throw new StealthError('invalid-abi', 'eth_getLogs returned no list');
+      const logs = rawLogs as PqLog[];
       const match = scanHybridLogs(logs, keys, { withKeys: true }).find((p) => p.stealthAddress.toLowerCase() === address);
 
       if (match?.stealthPrivateKey === undefined) throw new StealthError('key-mismatch', 'no announcement for this address belongs to these keys');
@@ -316,6 +367,7 @@ export function createStealthWalletKit(opts: StealthWalletKitOptions): StealthWa
         privateKey: match.stealthPrivateKey,
         tx: { from, to, value: q(value), gas: q(gas), maxFeePerGas: q(maxFee), maxPriorityFeePerGas: q(tip), type: '0x2' },
         destination,
+        privacyWarnings,
         label: honestPqLabel(match.schemeId),
         schemeId: match.schemeId,
       };

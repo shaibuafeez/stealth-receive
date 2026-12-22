@@ -154,7 +154,10 @@ describe('wallet kit: one-day ERC-8441 receive integration', () => {
 
     kit.unlock(SIG);
     const [found] = (await kit.sync()).newPayments;
-    const toAccount = await kit.prepareSweep(found!);
+    await expect(kit.prepareSweep(found!, {} as never)).rejects.toThrow(/explicit destination/);
+    await expect(kit.prepareSweep(found!, { to: ACCOUNT })).rejects.toThrow('H1/H3');
+    const toAccount = await kit.prepareSweep(found!, { to: ACCOUNT, allowRegistrant: true });
+    expect(toAccount.privacyWarnings.length).toBeGreaterThan(0);
 
     expect(addressOfKey(toAccount.privateKey)).toBe(p.stealthAddress.toLowerCase());
     expect(toAccount.tx.from.toLowerCase()).toBe(p.stealthAddress.toLowerCase());
@@ -189,9 +192,9 @@ describe('wallet kit: one-day ERC-8441 receive integration', () => {
 
     kit.unlock(SIG);
     await kit.sync();
-    await expect(kit.prepareSweep({ stealthAddress: other.stealthAddress })).rejects.toThrow(/sync first/);
-    await expect(kit.prepareSweep({ stealthAddress: other.stealthAddress, blockNumber: 10_100 })).rejects.toThrow(StealthError);
-    await expect(kit.prepareSweep({ stealthAddress: dust.stealthAddress })).rejects.toThrow(/does not cover the fee/);
+    await expect(kit.prepareSweep({ stealthAddress: other.stealthAddress }, { to: FRESH })).rejects.toThrow(/sync first/);
+    await expect(kit.prepareSweep({ stealthAddress: other.stealthAddress, blockNumber: 10_100 }, { to: FRESH })).rejects.toThrow(StealthError);
+    await expect(kit.prepareSweep({ stealthAddress: dust.stealthAddress }, { to: FRESH })).rejects.toThrow(/does not cover the fee/);
   });
 
   it('lock() zero-fills the keys; sync and sweep need unlock again; reads never sign or send', async () => {
@@ -204,7 +207,7 @@ describe('wallet kit: one-day ERC-8441 receive integration', () => {
     kit.lock();
     expect(kit.locked).toBe(true);
     await expect(kit.sync()).rejects.toThrow(/locked/);
-    await expect(kit.prepareSweep({ stealthAddress: ACCOUNT, blockNumber: 10_100 })).rejects.toThrow(/locked/);
+    await expect(kit.prepareSweep({ stealthAddress: ACCOUNT, blockNumber: 10_100 }, { to: FRESH })).rejects.toThrow(/locked/);
     kit.unlock(SIG);
     expect((await kit.payments()).length).toBe(1);
     expect(c.calls.some((m) => /send|sign/i.test(m))).toBe(false);

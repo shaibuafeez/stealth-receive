@@ -18,7 +18,7 @@ export { generateStealthAddress } from './sender.js';
 export type { GeneratedStealthAddress, TestRandomness } from './sender.js';
 export { deriveStealthAddress, deriveStealthKey } from './stealth.js';
 export { checkStealthAddress, computeStealthKey, spendKey, stealthKeyFor } from './methods.js';
-export { bindScanner, createScanner, scanAnnouncement, scanAnnouncements } from './scanner.js';
+export { bindScanner, createScanner, normalizeSchemeId, scanAnnouncement, scanAnnouncements } from './scanner.js';
 export type { AnnouncementFields, Match, Scanner } from './scanner.js';
 export { createReceiver } from './receiver.js';
 export type { Receiver, ReceiverKeys } from './receiver.js';

@@ -524,12 +524,24 @@ export async function migrateToHybrid(
   if (status === 'replaces-existing') notes.push('A different scheme 3 key is registered for this account. Sending these transactions replaces it, and payments made to the old key are found only if you keep scanning with the old keys.');
   if (opts.commitmentsRegistry !== undefined) notes.push('Scheme 3 is registered as an ERC-8441 commitment (commitKeys): payers need a resolver that reads commitments.');
 
+  const txs = same
+    ? []
+    : buildHybridRegistration({ pqMetaAddress: pq.metaAddress, classicMetaAddress: undefined, commitmentsRegistry: opts.commitmentsRegistry });
+
+  // When rotating off an existing ERC-6538 full scheme-3 entry into ERC-8441 commitments mode,
+  // clear the ERC-6538 scheme-3 entry first (registerKeys(3, 0x)). Otherwise resolveRecipient
+  // keeps returning the old full ERC-6538 entry and never reaches the commitment lookup.
+  if (!same && opts.commitmentsRegistry !== undefined && e3 !== null) {
+    txs.unshift({ schemeId: 3, kind: 'registerKeys', to: registry, value: '0x0', data: encodeRegisterKeys(new Uint8Array(0), SCHEME_ID) });
+    notes.push('Clears the existing ERC-6538 scheme 3 entry before committing the new key so payers resolve the ERC-8441 commitment instead of the old full entry.');
+  }
+
   return {
     status,
     pq,
     ...(seed !== undefined ? { seed } : {}),
     classicMetaAddress,
-    txs: same ? [] : buildHybridRegistration({ pqMetaAddress: pq.metaAddress, classicMetaAddress: undefined, commitmentsRegistry: opts.commitmentsRegistry }),
+    txs,
     notes,
   };
 }

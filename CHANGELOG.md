@@ -6,32 +6,74 @@ BREAKING for PQ verifier callers: sets below 160 bits (ML-DSA-44, SLH-DSA-SHA2-1
 
 Changed (breaking)
 
-* PQ verifier defaults to 160-bit capable parameter sets, following [Magicians 30775](https://ethereum-magicians.org/t/why-160-bits-should-be-ethereums-long-term-security-level/30775). `localPqVerifier`, `selectPqVerifier()` and `precompilePqVerifier()` now accept ML-DSA-65 (FIPS 204 category 3) and SLH-DSA-SHA2-192s (FIPS 205 category 3) and throw `PqBelow160Error` for ML-DSA-44 and SLH-DSA-SHA2-128s. Pass `allowBelow160: true` (or use `legacyLocalPqVerifier`) to keep verifying keys made before the move. A precompile path refuses a below-160 scheme before any RPC call.
+* PQ verifier defaults to 160-bit capable parameter sets, following [Magicians 30775](https://ethereum-magicians.org/t/why-160-bits-should-be-ethereums-long-term-security-level/30775). `localPqVerifier`, `selectPqVerifier()` and `precompilePqVerifier()` now accept ML-DSA-65 (FIPS 204 category 3) and SLH-DSA-SHA2-192s (FIPS 205 category 3) and throw `PqBelow160Error` for ML-DSA-44 and SLH-DSA-SHA2-128s. Pass `allowBelow160: true` (or use `legacyLocalPqVerifier`) to keep verifying keys made before the move. A precompile path refuses a below-160 scheme before any RPC call. (PR #15)
+
+* `scanAnnouncement`, `scanAnnouncements` and `scanLog` (`/pq`) skip an announcement whose `schemeId` is not a uint256, as erc8441-ts main does: a fraction, NaN or Infinity (before: `BigInt()` threw a `RangeError` and stopped the whole batch), and a string such as `"0x3"` or `"3"` (before: scanned as 3; the type is `number | bigint`). Logs decoded from the chain always carry a bigint and are unaffected. New export `normalizeSchemeId`. Test: `test/pq/schemeid-normalize.test.ts`.
+
+* `deriveStealthKey` (`/pq`) returns `null` when `spending_sk + H(ss)` is 0 mod n, as erc8441-ts main does (its PR 18), instead of 32 zero bytes; `stealthKeyFor` then throws `no-valid-offset`. The address path already returned `null` at the point at infinity. Reaching this needs `H(ss)` to cancel the spending key, which an honest sender cannot arrange.
+
+* `generateStealthAddress` (`/pq`) returns `schemeId` (the suite that made it) and draws `esk` as 32 random bytes, redrawn until `0 < esk < n` (ERC-8441 section 2.4), instead of noble's `randomPrivateKey` (48-byte reduction), as erc8441-ts main does (its PR 18). Results with fixed randomness are unchanged.
 
 Added
 
+* ERC-20 stealth payments (scheme 1). `buildErc20Metadata(viewTag, token, amount)` builds ERC-5564 metadata `view tag | 0xa9059cbb | token | amount`; `prepareTokenPayment({ metaAddress, token, amount })` returns the one-time address, `announceTx` and a token `transferTx`. `parseAnnouncedAsset(metadata)` and the new optional `asset` field on parsed announcements and scan results give `{ kind: "ETH" | "ERC20", token, amount }`; selectors 0xa9059cbb and 0x23b872dd are read as ERC-20. `token` and `amount` keep their old ETH-only meaning, so existing callers see no change. Found while preparing the CCIP Arbitrum Sepolia to Ethereum Sepolia USDC detection check: 0.5.2 detected the payment but returned `token: null, amount: null`.
+* Tests: `test/erc20-metadata.test.ts` (7 tests: metadata and announce calldata against independent Foundry cast vectors, input checks, ETH, transfer and transferFrom parsing, unknown and short metadata, prepareTokenPayment calldata, scan detection with a stranger key as negative control).
 * `PqSignatureScheme` gains `'ML-DSA-65'` and `'SLH-DSA-SHA2-192s'`. `createLocalPqVerifier({ allowBelow160 })`, `legacyLocalPqVerifier`, `PQ_SCHEME_SECURITY` (classical bits, NIST category, meets160), `DEFAULT_PQ_SCHEMES`, `PqBelow160Error`, type `PqSecurityOptions`.
 * The new schemes have no placeholder scheme byte in `defaultPrecompileCalldata` (it throws for them). A precompile config without `encode` falls back to the local check with `unsupported-scheme`.
 * Tests: `test/pq/verifier-160.test.ts` (6 tests: defaults, ML-DSA-65 and SLH-DSA-SHA2-192s verify and reject, opt-in, precompile refusal with no RPC call, encode requirement). The existing ML-DSA-44 verifier and pin tests now run with the opt-in.
 
+Fixed (pay links)
+
+* `payLinkChain` looked names up with `in` and a plain index, so `constructor` and `__proto__` (from a link's `c=`, in any case) returned `Object` or `Object.prototype` as the chain instead of Ethereum: `parsePayLink().chain.id` was `undefined`, `buildPayLink` wrote `c=undefined`, and `payLinkScanFilter` and `payLinkScanStart` threw a `TypeError`. Both lookups now take own names only. One test (fails on the old code).
+
 Fixed (stealth scanner, security)
 
-* `readBalancesWithDecoys`: the decoys were the first `decoysPerAddress * real.length` candidates of the list, so two reads of different real addresses with the same candidate list sent identical decoys, and the set difference of the two reads was exactly the real addresses (intersection attack). Every candidate is now queried on every call, so the queried set is the candidate list plus the real addresses and does not depend on which real address is read, as long as the real addresses are in the list or are always read together. When there are fewer candidates than the minimum, the fill addresses are derived from the candidate list (SHA-256) instead of fresh random addresses, so repeated reads send the same fill. `decoysPerAddress` is now a minimum. An injected `randomAddress` that returns fresh addresses on each call brings the fill linkability back. Limit: a read of a real address that is not in the candidate list, when that address is not read every time, still adds a new address to the set. Affects npm 0.5.2 and GitHub `main` 0.6.0 (not published to npm). Reported by akuma, 16 Dec 2026.
+* `readBalancesWithDecoys`: the decoys were the first `decoysPerAddress * real.length` candidates of the list, so two reads of different real addresses with the same candidate list sent identical decoys, and the set difference of the two reads was exactly the real addresses (intersection attack). Every candidate is now queried on every call, so the queried set is the candidate list plus the real addresses and does not depend on which real address is read, as long as the real addresses are in the list or are always read together. When there are fewer candidates than the minimum, the fill addresses are derived from the candidate list (SHA-256) instead of fresh random addresses, so repeated reads send the same fill. `decoysPerAddress` is now a minimum. An injected `randomAddress` that returns fresh addresses on each call brings the fill linkability back. Limit: a read of a real address that is not in the candidate list, when that address is not read every time, still adds a new address to the set. Affects npm 0.5.2 and GitHub `main` 0.6.0 (not published to npm). Reported by akuma, 16 Dec 2026. (PR #17)
 * `readBalancesWithDecoys` follow-up from the CodeRabbit review of PR #17: fill addresses derived from public inputs alone could be recomputed by the RPC, which could then remove them from a single padded read. Fill is now HMAC-SHA-256 keyed with a new optional `fillSeed`, a secret the wallet keeps across reads, over the complete candidate list and the fill index. A read that needs fill and has neither `fillSeed` nor `randomAddress` throws before any request. The derivation input is the complete candidate list including the real addresses, so on a short pool the fill no longer depends on which candidate is read. An injected `randomAddress` that keeps returning duplicate, real or candidate addresses now fails with an error after 64 rejected outputs instead of looping. Behaviour change: callers that relied on default fill must pass `fillSeed` or enough candidates.
 * Tests: three negative tests that fail on the old code (intersection of two reads, candidate order, stable fill) and one test for full pool use and padding.
 * `scanAnnouncement` returns a clean miss instead of throwing for a malformed ephemeral public key; with `pSpend` it throws `MalformedEphemeralKeyError` (issue #7).
 
 
+Fixed (pq scanner)
+
+* `scanAnnouncement` and `scanAnnouncements` (`/pq`) skip an announcement object with no `metadata` field, like empty metadata (PR #40). Before, a plain JavaScript caller got a TypeError and one such item stopped the batch. The same change is prepared for erc8441-ts.
+
 Changed (stealth scanner)
 
-* `readBalancesWithDecoys`: the default decoy shuffle now uses `crypto.getRandomValues` (new export `secureRandom`) instead of `Math.random`, so the position of the real address among decoys cannot be predicted. The `random` option still overrides it for tests.
+* `readBalancesWithDecoys`: the default decoy shuffle now uses `crypto.getRandomValues` (new export `secureRandom`) instead of `Math.random`, so the position of the real address among decoys cannot be predicted. The `random` option still overrides it for tests. (PR #16)
+
+Docs
+
+* Multi-RPC scan example: `examples/multi-rpc.ts` (`multiRpc`, failover on rate limits, 5xx and network errors, lowest head across providers) with `test/multi-rpc.test.ts`, and a section in INTEGRATION.md and README. An example only, not exported from the package. (PR #10)
+
+Added (experimental)
+
+* `@ephmoney/stealth-receive/experimental`: proof of concept of anonymous, rate limited credits for ERC-5564 scanning. Blind BLS signatures on BLS12-381 (`@noble/curves`): a client obtains N unlinkable credits per epoch, a scan-only proxy in front of the RPC verifies and burns one per request without learning which account it came from. Not audited, not production. See `docs/ANON-RPC-CREDITS.md`. (PR #11)
+
+Docs and release
+
+* Reproducible release: `scripts/release-reproducible.sh` builds from an exact commit and writes COMMIT and SHA256SUMS, described in docs/REPRODUCIBLE-RELEASE.md (PR #18).
+* README: "Try to break it" section, security reports for public credit only (PR #20).
+* RELEASES.md: the sha256 of every published npm tarball, linked from the README (PR #21).
 
 ## 0.5.2 (not yet published; tag v0.5.2)
 
+Added
+
+* Verified read path helpers for an EIP-1193 client that returns only verified answers (for example Colibri in hybrid mode): `readVerifiedAnnouncementLogs` reads older blocks as verified logs and the newest window in small completeness-checked chunks, and reports a failed chunk in `failures` instead of counting it complete; `readBalancesWithDecoys` shuffles the real address among decoys for balance reads (PR #4).
+* PQ verifier: `pinnedCodeHashes` pins a system verifier by the keccak256 of its runtime code, not by address alone; the code is read on every check, an unpinned code hash falls back with `fallbackReason: 'unpinned-codehash'`, and `verifierCodeHash(code)` computes the value to pin (PR #13).
+
 Fixed
 
-* Security: the PQ verifier looked the signature scheme up in a plain object, so a scheme name that exists on Object.prototype (`toString`, `constructor`, `valueOf`, `hasOwnProperty` and others) reached an inherited function and `localPqVerifier.verify` returned a truthy `valid` for it. The lookup tables now have a null prototype and are read with `Object.hasOwn`, an unknown scheme is `valid: false`, `supports` is false for it, and a result counts as valid only when it is the boolean `true` (also for a custom fallback verifier). `defaultPrecompileCalldata` throws on an unknown scheme. Reported by a user of 0.5.1.
+* Security: the PQ verifier looked the signature scheme up in a plain object, so a scheme name that exists on Object.prototype (`toString`, `constructor`, `valueOf`, `hasOwnProperty` and others) reached an inherited function and `localPqVerifier.verify` returned a truthy `valid` for it. The lookup tables now have a null prototype and are read with `Object.hasOwn`, an unknown scheme is `valid: false`, `supports` is false for it, and a result counts as valid only when it is the boolean `true` (also for a custom fallback verifier). `defaultPrecompileCalldata` throws on an unknown scheme. Reported by a user of 0.5.1. (PR #14)
 * Tests: regression tests for `__proto__`, `constructor`, `toString`, `valueOf`, `hasOwnProperty` and three more inherited names, on the local and the precompile path.
+
+Docs and CI
+
+* SOUNDNESS.md: double sealing, threat model and 13 invariants (PR #6).
+* CI: GitHub Actions workflow (`npm ci`, typecheck, `test:offline`, build) and CLAUDE.md contributor rules (PR #8); release-check workflow (pack, changelog, tarball import) and AGENTS.md (PR #12).
+* README: Measured gas (receipt) table, every row with its transaction and the commit that recorded it (PR #9).
+* TASKS.md: task queue for scheduled Claude Code runs (commit 098eb5d, no PR).
 
 ## 0.5.1 (2026-12-11)
 
@@ -62,7 +104,7 @@ Changed
 
 Honesty: scheme 3 protects discovery. Spending from a one-time address stays ECDSA, and scheme 1 payments keep classical-only discovery privacy.
 
-## 0.4.0
+## 0.4.0 (2026-12-08)
 
 Additive release. Every 0.3.0 export is unchanged.
 
@@ -74,7 +116,7 @@ Added
 * `selectPqVerifier`, `localPqVerifier`, `precompilePqVerifier`, `DEFAULT_PQ_VERIFIER_FLAGS` (`/pq`): PQ signature verification behind one interface, ready for a post-fork precompile (EIP-8288 / leanPCS), feature flag `eip8288Precompile` off by default, falls back to the current JavaScript path, cross-checks while the fork is a draft.
 * `readPqAccountFacts`, `labelPqAccount`, `PQ_ACCOUNT_INTERFACE_ID` (`/pq`): the Account Facts tracker procedure, same code as erc8441-ts. Tests replay anvil answers recorded against 7702-receive's PrivateReceive7702.
 
-## 0.3.0
+## 0.3.0 (2026-12-07)
 
 Additive release. Every 0.2.0 export is unchanged.
 
@@ -91,7 +133,7 @@ Fixed
 
 * Test: the "wrong view tag" check used a fixed `0x00` tag and failed in 1 of 256 runs, when the random payment's real tag was `0x00`. It now uses a tag that always differs.
 
-## 0.2.0
+## 0.2.0 (2026-12-04)
 
 Additive release. Every 0.1.0 export is unchanged.
 
@@ -107,6 +149,6 @@ Changed
 * New runtime dependency `@noble/post-quantum`, loaded only by the `/pq` entry. `/pq` needs Node 20.19 or newer; the main entry still supports Node 18.
 * `files` now ships `CHANGELOG.md`.
 
-## 0.1.0
+## 0.1.0 (2026-12-01)
 
 * ERC-5564 scheme 1 and ERC-6538 stealth receiving: keys, meta-address, derive, announce, scan.

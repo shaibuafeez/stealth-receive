@@ -87,10 +87,33 @@ export type ParsedAnnouncement = {
   viewTag: string | null;
   token: "ETH" | null;
   amount: string | null;
+  /**
+   * Asset named by the ERC-5564 metadata: native ETH (selector 0xeeeeeeee) or an ERC-20 transfer
+   * (selector 0xa9059cbb or 0x23b872dd), with the token address and amount from bytes 5 to 56.
+   * `token`/`amount` above stay ETH only, as before; read ERC-20 payments from here.
+   */
+  asset?: AnnouncedAsset | null;
   blockNumber: number | null;
   txHash: string | null;
   logIndex: number | null;
 };
+
+export type AnnouncedAsset = { kind: "ETH" | "ERC20"; token: string; amount: string };
+
+export const ERC20_METADATA_SELECTORS = ["a9059cbb", "23b872dd"] as const;
+
+/** Decode the asset part of ERC-5564 metadata (view tag | selector | token | amount). Null when unknown. */
+export function parseAnnouncedAsset(metadata: string): AnnouncedAsset | null {
+  const md = strip0x(metadata || "").toLowerCase();
+  if (md.length < 114 || !/^[0-9a-f]*$/.test(md)) return null;
+  const sel = md.slice(2, 10);
+  const amount = BigInt("0x" + md.slice(50, 114)).toString();
+  if (sel === "eeeeeeee") return { kind: "ETH", token: "ETH", amount };
+  if ((ERC20_METADATA_SELECTORS as readonly string[]).includes(sel)) {
+    return { kind: "ERC20", token: checksumAddress("0x" + md.slice(10, 50)), amount };
+  }
+  return null;
+}
 
 export type RpcLog = {
   topics?: string[];
@@ -130,6 +153,7 @@ export function parseAnnouncementLog(log: RpcLog): ParsedAnnouncement | null {
       viewTag,
       token,
       amount,
+      asset: parseAnnouncedAsset(metadata),
       blockNumber: safeLogNumber(log.blockNumber),
       txHash: log.transactionHash ?? null,
       logIndex: safeLogNumber(log.logIndex),

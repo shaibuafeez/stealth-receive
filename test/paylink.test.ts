@@ -12,6 +12,9 @@ import {
   parsePayLink,
   parsePayLinkAmount,
   payLinkChain,
+  payLinkScanConfig,
+  payLinkScanFilter,
+  payLinkScanStart,
   preparePayment,
   scanAnnouncement,
 } from "../src/index.ts";
@@ -88,6 +91,22 @@ test("chain aliases and ids; unknown falls back to Ethereum like /r", () => {
   assert.equal(payLinkChain("mainnet").id, 1);
   assert.equal(payLinkChain("solana").key, "eth");
   assert.equal(payLinkChain(undefined).key, "eth");
+});
+
+test("a name that exists on Object.prototype is an unknown chain, so Ethereum, not an inherited property", () => {
+  // `c=constructor` or `c=__proto__` in a link someone else made. The lookups were `v in PAY_LINK_CHAINS` and `ALIASES[v]`, which find inherited names.
+  for (const name of ["constructor", "__proto__", "Constructor", " __PROTO__ "]) {
+    const chain = payLinkChain(name);
+    assert.equal(chain, PAY_LINK_CHAINS.eth, name);
+    assert.equal(parsePayLink(`#m=${META}&c=${name}`).chain, PAY_LINK_CHAINS.eth, name);
+    assert.equal(buildPayLink(META, { chain: name }), buildPayLink(META), `${name}: no c= is written for Ethereum`);
+    assert.deepEqual(payLinkScanConfig(name), payLinkScanConfig("eth"), name);
+    assert.deepEqual(payLinkScanFilter(name, { fromBlock: 1 }), payLinkScanFilter("eth", { fromBlock: 1 }), name);
+    assert.equal(payLinkScanStart(name, 100), payLinkScanStart("eth", 100), name);
+  }
+  // the real aliases and keys still resolve
+  assert.equal(payLinkChain("arbitrum").key, "arb");
+  assert.equal(payLinkChain("base").key, "base");
 });
 
 test("bad meta: build throws, parse returns null meta (page falls back to the receive form)", () => {

@@ -1,3 +1,4 @@
+import { MAX_GETLOGS_BLOCKS } from "./paylinkscan.js";
 /**
  * ERC-8441 Section 4: registry commitment (IERC6538Commitments).
  *
@@ -310,14 +311,21 @@ export async function fetchCommittedBytes(
     return best ? { commitment, bytes: best.stealthMetaAddress, log: best } : null;
   };
 
-  if (!opts.chunk) return scan(opts.fromBlock ?? "earliest", opts.toBlock ?? "latest");
+  const isConcreteBlock = (v: string | number | undefined): v is number | string =>
+    typeof v === "number" || (typeof v === "string" && v !== "earliest" && v !== "latest" && v !== "pending" && v !== "safe" && v !== "finalized");
+  const concreteChunk = !opts.chunk && isConcreteBlock(opts.fromBlock) && isConcreteBlock(opts.toBlock)
+    ? MAX_GETLOGS_BLOCKS
+    : undefined;
+  const effectiveChunk = opts.chunk ?? concreteChunk;
+  if (!effectiveChunk) return scan(opts.fromBlock ?? "earliest", opts.toBlock ?? "latest");
 
+  const chunk = Math.max(1, Math.min(MAX_GETLOGS_BLOCKS, Math.floor(effectiveChunk)));
   const num = async (v: string | number | undefined, dflt: () => Promise<number>) =>
     v === undefined || v === "latest" ? dflt() : v === "earliest" ? 0 : typeof v === "number" ? v : Number(BigInt(v));
   const head = await num(opts.toBlock, async () => Number(BigInt((await call(rpc, "eth_blockNumber", [])) as string)));
   const floor = await num(opts.fromBlock, async () => 0);
-  for (let hi = head; hi >= floor; hi -= opts.chunk) {
-    const found = await scan(Math.max(floor, hi - opts.chunk + 1), hi);
+  for (let hi = head; hi >= floor; hi -= chunk) {
+    const found = await scan(Math.max(floor, hi - chunk + 1), hi);
     if (found) return found;
   }
   return null;

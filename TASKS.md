@@ -20,7 +20,7 @@ Required checks for every task: `npm run typecheck && npm run test:offline && np
 
 ## T2: Fix the local path in the README "Develop locally" section
 
-- Status: open
+- Status: in progress (PR #32)
 - Why: README.md "Develop locally" starts with `cd /workspace/ephemeral-stealth-sdk`, a path on one machine. An outside contributor cannot run it.
 - Do: replace it with `git clone https://github.com/siriusthemaster/stealth-receive && cd stealth-receive` (or just `npm ci` inside the clone). Keep the rest of the block.
 - Acceptance criteria:
@@ -31,7 +31,7 @@ Required checks for every task: `npm run typecheck && npm run test:offline && np
 
 ## T3: Malformed ephemeralPubKey and metadata in the scheme 3 scanners
 
-- Status: open
+- Status: in progress (PR #33)
 - Why: the conformance suite requires that scheme 3 `scan` returns a skip and never throws on malformed input (cases S01, S02). The scheme 1 path is covered by T1; the scheme 3 batch scanners (`scanPqLogs`, `scanHybridLogs` in `src/pq/`) should get the same explicit negative fixture so a regression is caught.
 - Do: first check the current behaviour. Add `test/pq/negative-ephemeral-scheme3.test.ts` with malformed `ephemeralPubKey` values (wrong length, invalid `epk` point, truncated ML-KEM ciphertext, odd-length hex, empty metadata) fed through the batch scanners as logs. If any input throws out of a batch scan, fix it so the log is skipped.
 - Acceptance criteria:
@@ -42,7 +42,7 @@ Required checks for every task: `npm run typecheck && npm run test:offline && np
 
 ## T4: CHANGELOG entry for changes merged after 0.5.1
 
-- Status: open
+- Status: in progress (PR #34)
 - Why: `CHANGELOG.md` has an empty "Unreleased" section, while later merges changed docs (SOUNDNESS.md in PR #6, the Measured gas table in PR #9) and CI (PR #8). Readers cannot see what changed since 0.5.1.
 - Do: list the user-visible changes since 0.5.1 under "Unreleased", from `git log` since the 0.5.1 commit. Do not bump the version.
 - Acceptance criteria:
@@ -52,7 +52,7 @@ Required checks for every task: `npm run typecheck && npm run test:offline && np
 
 ## T5: Update PUBLISH_ON_MAC.md to the current package version
 
-- Status: open
+- Status: in progress (PR #35)
 - Why: `PUBLISH_ON_MAC.md` is titled "Publish @ephmoney/stealth-receive 0.2.0" and expects `npm view` to return 0.2.0, while `package.json` is 0.5.1 and npm already serves 0.5.1. Following it literally would be confusing.
 - Do: rewrite the note so it names no fixed old version: pack with `npm pack`, publish the tarball of the version in `package.json`, and check `npm view @ephmoney/stealth-receive version` equals that version. Do not publish anything.
 - Acceptance criteria:

@@ -14,6 +14,10 @@
       "types": "./dist/pq/index.d.ts",
       "import": "./dist/pq/index.js"
     },
+    "./experimental": {
+      "types": "./dist/experimental/index.d.ts",
+      "import": "./dist/experimental/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -28,7 +32,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "tsx --test test/*.test.ts && vitest run",
     "prepublishOnly": "npm run typecheck && npm test && npm run build",
-    "test:offline": "SKIP_LIVE=1 npm test"
+    "test:offline": "SKIP_LIVE=1 npm test",
+    "verify:pins": "node scripts/verify-pins.mjs"
   },
   "keywords": [
     "erc-5564",

@@ -31,6 +31,14 @@ export function buildEthMetadata(viewTag: string, amountWei: bigint): string {
   );
 }
 
+/** ERC-5564 metadata for an ERC-20 payment: view tag | transfer selector 0xa9059cbb | token | amount. */
+export function buildErc20Metadata(viewTag: string, token: string, amount: bigint): string {
+  if (!isHexBytes(viewTag, 1)) throw new Error("bad view tag");
+  if (!isHexBytes(token, 20)) throw new Error("bad token address");
+  if (amount <= 0n || amount >= 1n << 256n) throw new Error("bad amount");
+  return "0x" + strip0x(viewTag).toLowerCase() + "a9059cbb" + strip0x(token).toLowerCase() + pad32(amount.toString(16));
+}
+
 export function encodeAnnounce(input: {
   stealthAddress: string;
   ephemeralPublicKey: string;
@@ -92,6 +100,37 @@ export function preparePayment(opts: {
       to: d.stealthAddress,
       value: "0x" + opts.amountWei.toString(16),
       data: "0x",
+    },
+  };
+}
+
+export type PreparedTokenPayment = DerivedPayment & {
+  metadata: string;
+  announceTx: { to: string; value: "0x0"; data: string };
+  transferTx: { to: string; value: "0x0"; data: string };
+};
+
+/** Sender helper for an ERC-20: one-time address, the announce tx and the token transfer tx. */
+export function prepareTokenPayment(opts: {
+  metaAddress: string;
+  token: string;
+  amount: bigint;
+  ephemeralPriv?: Uint8Array | string;
+}): PreparedTokenPayment {
+  const d = deriveStealthAddress(opts.metaAddress, opts.ephemeralPriv);
+  const metadata = buildErc20Metadata(d.viewTag, opts.token, opts.amount);
+  return {
+    ...d,
+    metadata,
+    announceTx: {
+      to: ANNOUNCER,
+      value: "0x0",
+      data: encodeAnnounce({ stealthAddress: d.stealthAddress, ephemeralPublicKey: d.ephemeralPublicKey, metadata }),
+    },
+    transferTx: {
+      to: checksumAddress(opts.token),
+      value: "0x0",
+      data: "0xa9059cbb" + pad32(strip0x(d.stealthAddress).toLowerCase()) + pad32(opts.amount.toString(16)),
     },
   };
 }

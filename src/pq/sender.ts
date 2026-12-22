@@ -1,8 +1,6 @@
-import { secp256k1 } from '@noble/curves/secp256k1';
-
 import { assertLength, concatBytes, type Hex } from './bytes.js';
 import { hybridCombine } from './combiner.js';
-import { assertScalar, ecdhX, publicKeyOf } from './curve.js';
+import { assertScalar, ecdhX, publicKeyOf, randomScalar } from './curve.js';
 import { StealthError } from './errors.js';
 import { decodeMetaAddress, type MetaAddress } from './meta.js';
 import { viewTag } from './offset.js';
@@ -16,6 +14,8 @@ export type GeneratedStealthAddress = {
   ephemeralPubKey: Uint8Array;
   /** `view_tag(ss)`, 0 to 255. Goes first in `metadata`. */
   viewTag: number;
+  /** The `schemeId` of the suite that made it. */
+  schemeId?: number;
 };
 
 /** Fixed randomness for tests. Production callers never pass it. */
@@ -50,7 +50,7 @@ function announceOnce(
     return null;
   }
 
-  return { stealthAddress, ephemeralPubKey: concatBytes(epk, ct), viewTag: viewTag(ss) };
+  return { stealthAddress, ephemeralPubKey: concatBytes(epk, ct), viewTag: viewTag(ss), schemeId: suite.schemeId };
 }
 
 /**
@@ -79,7 +79,7 @@ export function generateStealthAddress(
   }
 
   for (let draw = 0; draw < MAX_DRAWS; draw++) {
-    const generated = announceOnce(meta, secp256k1.utils.randomPrivateKey(), undefined, suite);
+    const generated = announceOnce(meta, randomScalar(), undefined, suite);
 
     if (generated !== null) {
       return generated;

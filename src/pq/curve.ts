@@ -1,5 +1,6 @@
 import { secp256k1 } from '@noble/curves/secp256k1';
 import { keccak_256 } from '@noble/hashes/sha3';
+import { randomBytes } from '@noble/hashes/utils';
 
 import { assertLength, bytesToBigInt, toHex, type Hex } from './bytes.js';
 import { POINT_LENGTH, SCALAR_LENGTH } from './constants.js';
@@ -89,4 +90,23 @@ export function checksumAddress(address: Uint8Array | string): Hex {
   }
 
   return out as Hex;
+}
+
+const MAX_SCALAR_DRAWS = 64;
+
+/**
+ * ERC-8441 section 2.4: `esk` is 32 random bytes, drawn again until they form a valid scalar
+ * (`0 < k < n`). Plain rejection sampling, so every valid scalar is equally likely. The source is
+ * injectable for tests; production callers use the platform CSPRNG.
+ */
+export function randomScalar(source: () => Uint8Array = () => randomBytes(SCALAR_LENGTH)): Uint8Array {
+  for (let draw = 0; draw < MAX_SCALAR_DRAWS; draw++) {
+    const candidate = source();
+
+    if (isValidScalar(candidate)) {
+      return candidate;
+    }
+  }
+
+  throw new StealthError('invalid-scalar', 'no valid scalar after repeated draws');
 }

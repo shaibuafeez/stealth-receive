@@ -39,8 +39,9 @@ const ALIASES: Record<string, PayLinkChain["key"]> = {
 /** Chain key from a key, alias, decimal id or hex id. Unknown or empty input means Ethereum, as on /r. */
 export function payLinkChain(input?: string | number | null): PayLinkChain {
   const v = String(input ?? "").trim().toLowerCase();
-  if (v in PAY_LINK_CHAINS) return PAY_LINK_CHAINS[v as PayLinkChain["key"]];
-  const alias = ALIASES[v];
+  // Own names only: `in` and a plain index also find `constructor` and `__proto__`, which would come back as the chain.
+  if (Object.hasOwn(PAY_LINK_CHAINS, v)) return PAY_LINK_CHAINS[v as PayLinkChain["key"]];
+  const alias = Object.hasOwn(ALIASES, v) ? ALIASES[v] : undefined;
   if (alias) return PAY_LINK_CHAINS[alias];
   const byId = Object.values(PAY_LINK_CHAINS).find((c) => String(c.id) === v || c.hex === v);
   return byId ?? PAY_LINK_CHAINS.eth;

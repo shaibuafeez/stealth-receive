@@ -1,6 +1,6 @@
 import { StealthError } from './errors.js';
 import { decodeMetaAddress } from './meta.js';
-import { scanAnnouncement, type AnnouncementFields, type Match, type Scanner } from './scanner.js';
+import { normalizeSchemeId, scanAnnouncement, type AnnouncementFields, type Match, type Scanner } from './scanner.js';
 import { SCHEME_3, type HybridSuite } from './suite.js';
 
 /**
@@ -87,9 +87,9 @@ export function scanLog(set: ScannerSet, announcements: Iterable<AnnouncementFie
   const out: LogMatch[] = [];
 
   for (const announcement of announcements) {
-    const { schemeId } = announcement;
+    const schemeId = normalizeSchemeId(announcement.schemeId);
 
-    if (schemeId === undefined || BigInt(schemeId) > BigInt(Number.MAX_SAFE_INTEGER)) {
+    if (schemeId === null || schemeId > BigInt(Number.MAX_SAFE_INTEGER)) {
       continue;
     }
 

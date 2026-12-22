@@ -1,0 +1,24 @@
+
+> @ephmoney/stealth-receive@0.6.0 verify:pins
+> node scripts/verify-pins.mjs
+
+ok   erc5564-announcer: 0x55649E01B5Df198D18D95b5cc5051630cfD45564
+ok   erc6538-registry: 0x6538E6bf4B0eBd30A8Ea093027Ac2422ce5d6538
+ok   announcement-topic: 0x5f0eab8057630ba7676c49b4f21a0231414e79474595be8e4c432fbf6bf0f4e7
+ok   scheme-ids: scheme 1 + scheme 3
+ok   domain-sep/DS_COMBINER: pq-stealth/hybrid-payment/v1
+ok   domain-sep/DS_OFFSET: pq-stealth/offset/v1
+ok   domain-sep/DS_VIEW_TAG: pq-stealth/view-tag/v1
+ok   length/SCALAR_LENGTH: 32
+ok   length/POINT_LENGTH: 33
+ok   length/EK_LENGTH: 1184
+ok   length/CT_LENGTH: 1088
+ok   length/META_ADDRESS_LENGTH: 1250
+ok   length/EPHEMERAL_PUBKEY_LENGTH: 1121
+ok   length/KEYGEN_SEED_LENGTH: 128
+ok   length/TRACKING_KEY_LENGTH: 96
+ok   dep/@noble/curves: range=^1.9.7 lock=1.9.7 integrity=true
+ok   dep/@noble/hashes: range=^1.8.0 lock=1.8.0 integrity=true
+ok   dep/@noble/post-quantum: range=^0.5.4 lock=0.5.4 integrity=true
+ok   overview-test-coverage: 39 test files indexed (missing: 0)
+verify-pins: OK (19/19 checks passed)
